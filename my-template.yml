@@ -1,0 +1,86 @@
+AWSTemplateFormatVersion: 2010-09-09
+Description: EC2 Instance with Apache using Cross-Stack References
+
+Parameters:
+  KeyName:
+    Type: AWS::EC2::KeyPair::KeyName
+    Description: Name of an existing EC2 KeyPair to SSH
+  InstanceTypeParameter:
+    Description: Enter t2.micro, m1.small, or m1.large. Default is t2.micro.
+    Type: String
+    Default: t2.micro
+    AllowedValues:
+      - t2.micro
+      - m1.small
+      - m1.large 
+  ProjectTag:
+    Type: String
+    Default: Project-Instance
+    Description: Tag value to apply to the EC2 instance
+  SSHLocation:
+    Type: String
+    Default: 0.0.0.0/0
+    Description: IP range that can SSH into the instance (e.g. 0.0.0.0/0 or yourIP/32)
+
+Mappings:
+  RegionMap:
+    us-west-2:
+      AMI: ami-06a974f9b8a97ecf2
+    us-west-1:
+      AMI: ami-00142eb1747a493d9
+    us-east-1:
+      AMI: ami-08982f1c5bf93d976
+
+Resources:
+  projectInstance:
+    Type: AWS::EC2::Instance
+    Properties: 
+      ImageId: !FindInMap [RegionMap, !Ref AWS::Region, AMI]
+      InstanceType: !Ref InstanceTypeParameter
+      KeyName: !Ref KeyName
+      SubnetId: !ImportValue SampleNetworkCrossStack-SubnetID        
+      SecurityGroupIds:
+        - !Ref SSHSecurityGroup
+        - !ImportValue SampleNetworkCrossStack-SecurityGroupID
+      Tags:
+        - Key: Name
+          Value: !Ref ProjectTag  
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          yum update -y
+          yum install -y httpd
+          systemctl start httpd
+          systemctl enable httpd
+          echo "<h1>Hello from Apache via Cross-Stack</h1>" > /var/www/html/index.html
+
+  SSHSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Allow SSH access
+      VpcId: !ImportValue SampleNetworkCrossStack-VPCID
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: !Ref SSHLocation
+
+  MyEIP:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc 
+
+  MyEIPAssociation:
+    Type: AWS::EC2::EIPAssociation
+    Properties:
+      InstanceId: !Ref projectInstance
+      AllocationId: !GetAtt MyEIP.AllocationId 
+
+Outputs:
+  PrivateIP:
+    Description: Private IPv4 of EC2
+    Value: !GetAtt projectInstance.PrivateIp
+
+  PublicDNS:
+    Description: Public DNS of EC2
+    Value: !GetAtt projectInstance.PublicDnsName
